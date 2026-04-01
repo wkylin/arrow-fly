@@ -1,4 +1,5 @@
 export type Direction = 'up' | 'right' | 'down' | 'left';
+export type ArrowShape = 'straight' | 'elbow' | 'hook' | 'bar' | 'spiral' | 'tunnel' | 'zig';
 
 export interface ArrowBlueprint {
   id: string;
@@ -12,6 +13,7 @@ export interface ArrowBlueprint {
   hue: number;
   tilt: number;
   scale: number;
+  shape: ArrowShape;
   introOffset: {
     x: number;
     y: number;
@@ -37,17 +39,34 @@ interface Candidate {
   score: number;
 }
 
-const GRID_SIZE = 7;
-const GRID_SPACING = 110;
-const GRID_PADDING = 100;
-const SLOT_JITTER = 12;
+const GRID_COLS = 11;
+const GRID_ROWS = 11;
+const GRID_X_SPACING = 74;
+const GRID_Y_SPACING = 74;
+const GRID_PADDING_X = 60;
+const GRID_PADDING_Y = 60;
+const SLOT_JITTER = 3;
 const OFFSCREEN_PADDING = 240;
 const INTRO_DISTANCE_RANGE = [360, 520] as const;
 const HUES = [18, 42, 176, 210, 344];
 const DIRECTIONS: Direction[] = ['up', 'right', 'down', 'left'];
+const COMPOSITION_DIRECTIONS: Direction[] = ['right', 'down', 'left', 'up'];
+const COMPOSITION_MASK = [
+  [2, 4],
+  [2, 4],
+  [2, 4],
+  [2, 6],
+  [2, 8],
+  [0, 10],
+  [2, 8],
+  [2, 6],
+  [2, 4],
+  [2, 4],
+  [2, 4],
+] as const;
 
 export const BOARD_SIZE = 860;
-export const TILE_SIZE = 92;
+export const TILE_SIZE = 80;
 
 const LANE_HALF_WIDTH = 46;
 const MIN_FORWARD_DISTANCE = 56;
@@ -163,22 +182,71 @@ export function getFlightTarget(arrow: Pick<ArrowBlueprint, 'x' | 'y' | 'directi
   }
 }
 
-function buildSlots() {
+function buildSlotsBase() {
   const slots: Slot[] = [];
 
-  for (let row = 0; row < GRID_SIZE; row += 1) {
-    for (let col = 0; col < GRID_SIZE; col += 1) {
+  for (let row = 0; row < COMPOSITION_MASK.length; row += 1) {
+    const [startCol, endCol] = COMPOSITION_MASK[row];
+
+    for (let col = startCol; col <= endCol; col += 1) {
       slots.push({
         id: `${row}-${col}`,
-        x: GRID_PADDING + col * GRID_SPACING + rand(-SLOT_JITTER, SLOT_JITTER),
-        y: GRID_PADDING + row * GRID_SPACING + rand(-SLOT_JITTER, SLOT_JITTER),
+        x: GRID_PADDING_X + col * GRID_X_SPACING + rand(-SLOT_JITTER, SLOT_JITTER),
+        y: GRID_PADDING_Y + row * GRID_Y_SPACING + rand(-SLOT_JITTER, SLOT_JITTER),
         row,
         col,
       });
     }
   }
 
+  return slots;
+}
+
+function rotateSlot(row: number, col: number, turns: number) {
+  if (turns === 1) {
+    return {
+      row: col,
+      col: GRID_COLS - 1 - row,
+    };
+  }
+
+  if (turns === 2) {
+    return {
+      row: GRID_ROWS - 1 - row,
+      col: GRID_COLS - 1 - col,
+    };
+  }
+
+  if (turns === 3) {
+    return {
+      row: GRID_ROWS - 1 - col,
+      col: row,
+    };
+  }
+
+  return { row, col };
+}
+
+function buildSlots(level: number) {
+  const turns = (level - 1) % COMPOSITION_DIRECTIONS.length;
+  const slots: Slot[] = [];
+
+  for (const slot of buildSlotsBase()) {
+    const rotated = rotateSlot(slot.row, slot.col, turns);
+    slots.push({
+      id: `${rotated.row}-${rotated.col}`,
+      x: GRID_PADDING_X + rotated.col * GRID_X_SPACING + rand(-SLOT_JITTER, SLOT_JITTER),
+      y: GRID_PADDING_Y + rotated.row * GRID_Y_SPACING + rand(-SLOT_JITTER, SLOT_JITTER),
+      row: rotated.row,
+      col: rotated.col,
+    });
+  }
+
   return shuffle(slots);
+}
+
+function pickShape(_slot: Slot): ArrowShape {
+  return 'straight';
 }
 
 function createArrow(slot: Slot, direction: Direction, order: number): ArrowBlueprint {
@@ -196,8 +264,9 @@ function createArrow(slot: Slot, direction: Direction, order: number): ArrowBlue
     direction,
     order,
     hue: pick(HUES),
-    tilt: rand(-5.5, 5.5),
-    scale: rand(0.96, 1.06),
+    tilt: rand(-2.2, 2.2),
+    scale: rand(0.98, 1.04),
+    shape: pickShape(slot),
     introOffset: {
       x: introVector.x * introDistance,
       y: introVector.y * introDistance,
@@ -249,8 +318,8 @@ function evaluate(arrows: ArrowBlueprint[]) {
   };
 }
 
-function generateArrows(targetCount: number) {
-  const slots = buildSlots();
+function generateArrows(targetCount: number, level: number) {
+  const slots = buildSlots(level);
   const placed: ArrowBlueprint[] = [];
   const remainingSlots = [...slots];
 
@@ -290,7 +359,7 @@ function generateArrows(targetCount: number) {
 }
 
 function fallbackLevel(level: number): LevelDefinition {
-  const slots = buildSlots().slice(0, 16 + Math.min(6, level * 2));
+  const slots = buildSlots(level).slice(0, 26 + Math.min(10, level * 2));
   const arrows = slots.map((slot, index) => createArrow(slot, DIRECTIONS[index % DIRECTIONS.length], index));
 
   return {
@@ -301,14 +370,14 @@ function fallbackLevel(level: number): LevelDefinition {
 }
 
 export function createLevel(level: number): LevelDefinition {
-  const targetCount = clamp(16 + (level - 1) * 2, 16, 32);
+  const targetCount = clamp(28 + (level - 1) * 2, 28, 42);
   let best: { arrows: ArrowBlueprint[]; score: number; freeCount: number } | null = null;
 
   for (let attempt = 0; attempt < 140; attempt += 1) {
-    const total = clamp(targetCount + randInt(-1, 2), 14, 34);
-    const arrows = generateArrows(total);
+    const total = clamp(targetCount + randInt(-2, 2), 22, 42);
+    const arrows = generateArrows(total, level);
 
-    if (arrows.length < Math.max(14, targetCount - 3)) {
+    if (arrows.length < Math.max(22, targetCount - 3)) {
       continue;
     }
 

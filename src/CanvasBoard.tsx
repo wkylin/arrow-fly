@@ -7,6 +7,7 @@ import {
   findBlockers,
   getFlightTarget,
   rotationForDirection,
+  type ArrowShape,
   type ArrowBlueprint,
 } from './game';
 
@@ -246,21 +247,59 @@ function arrowClassName(arrow: StageArrow) {
   return classes.join(' ');
 }
 
-function ArrowGlyph() {
+interface ShapeDefinition {
+  points: Array<{ x: number; y: number }>;
+  size: number;
+}
+
+function getShapeDefinition(shape: ArrowShape): ShapeDefinition {
+  void shape;
+  return {
+    size: 1.22,
+    points: [
+      { x: 12, y: 60 },
+      { x: 102, y: 60 },
+    ],
+  };
+}
+
+function ArrowGlyph({ shape }: { shape: ArrowShape }) {
+  const definition = getShapeDefinition(shape);
+  const tail = definition.points[definition.points.length - 1];
+  const preTail = definition.points[definition.points.length - 2] ?? tail;
+  const angle = Math.atan2(tail.y - preTail.y, tail.x - preTail.x);
+  const arrowBase = {
+    x: tail.x - Math.cos(angle) * 18,
+    y: tail.y - Math.sin(angle) * 18,
+  };
+  const arrowLeft = {
+    x: arrowBase.x + Math.cos(angle + Math.PI / 2) * 11,
+    y: arrowBase.y + Math.sin(angle + Math.PI / 2) * 11,
+  };
+  const arrowRight = {
+    x: arrowBase.x + Math.cos(angle - Math.PI / 2) * 11,
+    y: arrowBase.y + Math.sin(angle - Math.PI / 2) * 11,
+  };
+  const path = definition.points.map((point) => `${point.x},${point.y}`).join(' ');
+
   return (
-    <svg className="arrow-card__glyph" viewBox="0 0 100 100" aria-hidden="true">
-      <defs>
-        <linearGradient id="arrowFlyGlyph" x1="0" x2="1">
-          <stop offset="0%" stopColor="rgba(255,255,255,0.88)" />
-          <stop offset="100%" stopColor="rgba(255,255,255,1)" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M18 50h36V30l28 20-28 20V50H18z"
-        fill="url(#arrowFlyGlyph)"
-        stroke="rgba(14,18,28,0.16)"
-        strokeWidth="2"
-        strokeLinejoin="round"
+    <svg
+      className="arrow-card__glyph"
+      viewBox="0 0 120 120"
+      aria-hidden="true"
+      style={{ '--glyph-size': definition.size } as CSSProperties}
+    >
+      <polyline
+        points={path}
+        fill="none"
+        stroke="#121212"
+        strokeWidth="7.5"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+      <polygon
+        points={`${tail.x},${tail.y} ${arrowLeft.x},${arrowLeft.y} ${arrowRight.x},${arrowRight.y}`}
+        fill="#121212"
       />
     </svg>
   );
@@ -389,7 +428,6 @@ export function CanvasBoard({
             className={arrowClassName(arrow)}
             style={
               {
-                '--arrow-hue': arrow.hue,
                 left: `${(pose.x / BOARD_SIZE) * 100}%`,
                 top: `${(pose.y / BOARD_SIZE) * 100}%`,
                 width: `${(TILE_SIZE / BOARD_SIZE) * 100}%`,
@@ -402,8 +440,7 @@ export function CanvasBoard({
             onClick={() => handleArrowClick(arrow.id)}
             aria-label={`Arrow ${arrow.direction}`}
           >
-            <span className="arrow-card__shine" />
-            <ArrowGlyph />
+            <ArrowGlyph shape={arrow.shape} />
           </button>
         );
       })}
